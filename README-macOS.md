@@ -1,10 +1,23 @@
 # Установка NetEmul на Mac
 
-Откройте готовый `NetEmul-macOS-arm64.dmg`, перетащите NetEmul в «Программы» и запустите оттуда. Образ включает библиотеки Qt. На Mac с Apple Silicon для установки из готового образа достаточно Finder.
+Для установки готового приложения из ZIP или DMG воспользуйтесь [инструкцией для Finder](README.md#установка).
 
 ## Выпуск установочного образа
 
-В GitHub Actions запустите **Build NetEmul for Mac**. Сборочная машина собирает образ, монтирует его и проверяет запуск и пересохранение тестового проекта. После успешного запуска установочный образ доступен в **Artifacts → NetEmul-macOS-arm64**.
+В GitHub Actions запустите **Build NetEmul for Mac**. Workflow проверяет установку из DMG и ZIP на macOS 15 и 27, открытие и сохранение проектов и работу DHCP, RIP и TCP в тестовой сети. Готовые файлы и SHA-256 доступны в **Artifacts → NetEmul-macOS-arm64**.
+
+После успешной проверки запустите **Publish the tested macOS installer**, указав номер запуска и новый тег выпуска, например `macos-0.9.6-arm64-r2`.
+
+## Подпись Developer ID и нотариализация
+
+Для нотариализации добавьте следующие секреты в **Settings → Secrets and variables → Actions**.
+
+- `MACOS_DEVELOPER_ID_P12` — сертификат **Developer ID Application** с закрытым ключом, экспортированный в `.p12` и закодированный в Base64.
+- `MACOS_DEVELOPER_ID_PASSWORD` — пароль файла `.p12`.
+- `MACOS_NOTARY_KEY` — содержимое командного ключа App Store Connect в формате `.p8`.
+- `MACOS_NOTARY_KEY_ID` и `MACOS_NOTARY_ISSUER` — идентификатор ключа и Issuer ID.
+
+Запустите **Build NetEmul for Mac** с параметром **notarize**. Скрипт подпишет приложение и образ, отправит их Apple и прикрепит билеты. Проверка готовых файлов включает проверку подписи и билетов. [Руководство Apple по нотариализации](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 
 ## Сборка на Mac
 
