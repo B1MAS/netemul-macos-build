@@ -73,6 +73,36 @@ if [[ ! -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib" ]]; then
     printf '%s\n' 'В сборку не попал плагин Qt для macOS.' >&2
     exit 1
 fi
+
+# Qt 5's deployment tool can miss transitive Homebrew dylibs named via @rpath.
+frameworks="$app/Contents/Frameworks"
+brew_prefix="$(brew --prefix)"
+while :; do
+    copied=0
+    while IFS= read -r -d '' component; do
+        while IFS= read -r dependency; do
+            name="${dependency##*/}"
+            [[ "$dependency" == "@rpath/$name" && ! -e "$frameworks/$name" ]] || continue
+            for candidate in "$brew_prefix"/opt/*/lib/"$name"; do
+                [[ -f "$candidate" ]] || continue
+                cp -L "$candidate" "$frameworks/$name"
+                chmod u+w "$frameworks/$name"
+                install_name_tool -id "@rpath/$name" "$frameworks/$name"
+                copied=$((copied + 1))
+                break
+            done
+            if [[ ! -f "$frameworks/$name" ]]; then
+                printf 'Не найдена библиотека %s для %s\n' "$name" "$component" >&2
+                exit 1
+            fi
+        done < <(otool -L "$component" | awk 'NR > 1 && $1 ~ /^@rpath\/[^/]+\.dylib$/ {print $1}')
+    done < <(find "$app/Contents" -type f \
+        \( -path '*/MacOS/NetEmul' -o -name '*.dylib' -o -path '*.framework/Versions/*/Qt*' \) -print0)
+    if [[ "$copied" == 0 ]]; then
+        break
+    fi
+done
+
 while IFS= read -r -d '' component; do
     dependencies="$(otool -L "$component")"
     install_id="$(otool -D "$component" | sed -n '2p')"
