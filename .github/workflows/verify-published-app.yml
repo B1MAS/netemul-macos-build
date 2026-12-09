@@ -42,7 +42,13 @@ jobs:
           app="$PWD/Applications/NetEmul.app"
           binary="$app/Contents/MacOS/NetEmul"
           /usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist"
-          lipo -verify_arch arm64 "$binary"
+          lipo "$binary" -verify_arch arm64
           codesign --verify --deep --strict "$app"
-          python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=30)' \
-            "$binary" --check-startup
+          python3 - "$app" "$binary" <<'PYTHON'
+          import subprocess
+          import sys
+
+          app, binary = sys.argv[1:]
+          subprocess.run([binary, "--check-startup"], check=True, timeout=30)
+          subprocess.run(["open", "-W", "-n", "-a", app, "--args", "--check-startup"], check=True, timeout=30)
+          PYTHON
