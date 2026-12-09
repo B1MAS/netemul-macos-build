@@ -75,7 +75,12 @@ if [[ ! -f "$app/Contents/PlugIns/platforms/libqcocoa.dylib" ]]; then
 fi
 while IFS= read -r -d '' component; do
     dependencies="$(otool -L "$component")"
-    if printf '%s\n' "$dependencies" | awk 'NR > 1 && $1 ~ /^\// && $1 !~ /^\/(System\/Library|usr\/lib)\// {print; failed=1} END {exit !failed}'; then
+    install_id="$(otool -D "$component" | sed -n '2p')"
+    if printf '%s\n' "$dependencies" | awk -v id="$install_id" '
+        NR == 2 && $1 == id {next}
+        NR > 1 && $1 ~ /^\// && $1 !~ /^\/(System\/Library|usr\/lib)\// {print; failed=1}
+        END {exit !failed}
+    '; then
         printf 'Внешняя библиотека в %s\n' "$component" >&2
         exit 1
     fi
