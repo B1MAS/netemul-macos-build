@@ -1,0 +1,39 @@
+name: Publish the tested macOS installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: ID of the successful macOS build
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  attach-installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Attach the verified DMG to a private release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        shell: bash
+        run: |
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ ]]
+          build="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")"
+          jq -e '.conclusion == "success" and (.path | startswith(".github/workflows/macos.yml"))' <<<"$build" >/dev/null
+          revision="$(jq -er '.head_sha' <<<"$build")"
+
+          files="$(mktemp -d)"
+          gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name NetEmul-macOS-arm64 --dir "$files"
+          installer="$files/NetEmul-macOS-arm64.dmg"
+          test -s "$installer"
+          sha256sum "$installer"
+          gh release create macos-0.9.6-arm64 "$installer" --repo "$GITHUB_REPOSITORY" \
+            --target "$revision" --title 'NetEmul для Mac с Apple Silicon' \
+            --notes 'Откройте образ DMG и перетащите NetEmul в «Программы».'
