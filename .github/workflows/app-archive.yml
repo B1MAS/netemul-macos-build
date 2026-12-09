@@ -1,0 +1,50 @@
+name: Package NetEmul as an app ZIP
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release with a verified Apple Silicon disk image
+        required: true
+        default: macos-0.9.6-arm64
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  app-archive:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Verify the disk image and package the application
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^macos-[0-9]+\.[0-9]+\.[0-9]+-arm64$ ]]
+          image_name=NetEmul-macOS-arm64.dmg
+          zip_name=NetEmul-macOS-arm64-app.zip
+          files="$(mktemp -d "$RUNNER_TEMP/netemul-archive.XXXXXXXX")"
+          mountpoint="$files/image"
+          mkdir "$mountpoint"
+
+          release="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
+          digest="$(jq -er --arg name "$image_name" '.assets[] | select(.name == $name) | .digest' <<<"$release")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$image_name" --dir "$files"
+          printf '%s  %s\n' "${digest#sha256:}" "$files/$image_name" | shasum -a 256 -c -
+
+          hdiutil verify "$files/$image_name"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mountpoint" "$files/$image_name"
+          trap 'hdiutil detach "$mountpoint" >/dev/null' EXIT
+          ditto -c -k --keepParent "$mountpoint/NetEmul.app" "$files/$zip_name"
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+
+          ditto -x -k "$files/$zip_name" "$files/extracted"
+          app="$files/extracted/NetEmul.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/NetEmul" --check-startup
+          gh release upload "$RELEASE_TAG" "$files/$zip_name" --repo "$GITHUB_REPOSITORY"
