@@ -31,8 +31,10 @@ bool SceneXmlReader::startElement(const QString&, const QString&,
         Device *d2 = myScene->deviceInPoint( QPointF(atts.value("x2").toDouble() , atts.value("y2").toDouble()) );
         QString port1 = atts.value("port1");
         QString port2 = atts.value("port2");
-        myScene->createConnection( d1, d2 , port1 , port2 );
-        return true;
+        if (myScene->createConnection(d1, d2, port1, port2))
+            return true;
+        errString = QObject::tr("A cable references a missing device or port.");
+        return false;
     }
 
     QObject *instance = classFactory.createInstance(qName,parentObject);
@@ -104,7 +106,7 @@ bool SceneXmlReader::characters(const QString&)
 
 bool SceneXmlReader::fatalError(const QXmlParseException&)
 {
-    return true;
+    return false;
 }
 
 

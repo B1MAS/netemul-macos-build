@@ -199,5 +199,22 @@ void Device::onImplChange()
     update();
 }
 
+void Device::editDevice(void (DeviceImpl::*showDialog)()) const
+{
+    QByteArray before;
+    QDataStream out(&before, QIODevice::WriteOnly);
+    impl->write(out);
+
+    (impl->*showDialog)();
+
+    QByteArray after;
+    QDataStream updated(&after, QIODevice::WriteOnly);
+    impl->write(updated);
+    if (before != after) {
+        if (auto *canvas = qobject_cast<MyCanvas *>(scene()))
+            canvas->setModified();
+    }
+}
+
 
 

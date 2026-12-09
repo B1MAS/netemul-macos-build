@@ -495,7 +495,6 @@ void MainWindow::setEnabledFileItems(bool cur)
 {
     deviceBar->setEnabled(cur);
     closeAct->setEnabled(cur);
-    openAct->setEnabled(!cur);
     newAct->setEnabled(!cur);
     saveAct->setEnabled(cur);
     saveAsAct->setEnabled(cur);
@@ -578,6 +577,7 @@ bool MainWindow::openProject(const QString &path)
     setWindowTitle(path);
     setEnabledFileItems(true);
     showGridAct->setChecked(true);
+    uncheck();
     return true;
 }
 

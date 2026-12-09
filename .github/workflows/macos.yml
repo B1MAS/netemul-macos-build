@@ -4,12 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Apple Silicon runner
+        description: Apple Silicon build runner
         type: choice
-        default: macos-26
+        default: macos-15
         options:
-          - macos-26
           - macos-15
+          - macos-26
+          - xcode-27
+      notarize:
+        description: Sign with Developer ID and notarize with Apple
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,27 +31,90 @@ jobs:
           persist-credentials: false
 
       - name: Build the Apple Silicon installer
+        if: ${{ !inputs.notarize }}
         shell: bash
         run: |
           test "$(uname -m)" = arm64
           bash build-macos.sh "$PWD/test/fixtures/macos-smoke.net"
 
-      - name: Launch NetEmul from the finished disk image
+      - name: Build, sign and notarize the Apple Silicon installer
+        if: ${{ inputs.notarize }}
+        env:
+          NETEMUL_CERTIFICATE: ${{ secrets.MACOS_DEVELOPER_ID_P12 }}
+          NETEMUL_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_PASSWORD }}
+          NETEMUL_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NETEMUL_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NETEMUL_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
         shell: bash
-        run: |
-          mountpoint="$(mktemp -d "$RUNNER_TEMP/netemul-image.XXXXXXXX")"
-          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mountpoint" dist/NetEmul-macOS-arm64.dmg
-          trap 'hdiutil detach "$mountpoint" >/dev/null' EXIT
-          app="$mountpoint/NetEmul.app"
-          codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/NetEmul" --check-startup
-          "$app/Contents/MacOS/NetEmul" --check-project "$PWD/test/fixtures/macos-smoke.net"
-          test "$(readlink "$mountpoint/Applications")" = /Applications
+        run: bash packaging/build-notarized.sh "$PWD/test/fixtures/macos-smoke.net"
 
       - name: Save the installer
         uses: actions/upload-artifact@v7.0.2
         with:
           name: NetEmul-macOS-arm64
-          path: dist/NetEmul-macOS-arm64.dmg
+          path: |
+            dist/NetEmul-macOS-arm64.dmg
+            dist/NetEmul-macOS-arm64-app.zip
+            dist/SHA256SUMS.txt
           if-no-files-found: error
           compression-level: 0
+
+  verify:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: NetEmul-macOS-arm64
+          path: dist
+      - name: Test Finder installation and the network simulator
+        env:
+          EXPECTED_OS: ${{ matrix.runner == 'xcode-27' && '27' || '15' }}
+          NOTARIZED: ${{ inputs.notarize }}
+        shell: bash
+        run: |
+          sw_vers
+          [[ "$(sw_vers -productVersion)" == "$EXPECTED_OS".* ]]
+          test "$(uname -m)" = arm64
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          image=dist/NetEmul-macOS-arm64.dmg
+          hdiutil verify "$image"
+          mountpoint="$(mktemp -d "$RUNNER_TEMP/netemul-image.XXXXXXXX")"
+          hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mountpoint" "$image"
+          trap 'hdiutil detach "$mountpoint" >/dev/null' EXIT
+          test "$(readlink "$mountpoint/Applications")" = /Applications
+          install_dir="$(mktemp -d "$RUNNER_TEMP/netemul-install.XXXXXXXX")"
+          mkdir "$install_dir/Applications"
+          app="$install_dir/Applications/NetEmul.app"
+          ditto "$mountpoint/NetEmul.app" "$app"
+          hdiutil detach "$mountpoint"
+          trap - EXIT
+
+          if [[ "$NOTARIZED" == true ]]; then
+            xcrun stapler validate "$image"
+            spctl --assess --type execute --verbose "$app"
+          fi
+          ulimit -c 0
+          codesign --verify --deep --strict "$app"
+          open -W -n -a "$app" --args --check-startup
+          "$app/Contents/MacOS/NetEmul" --check-startup
+          fixture="$PWD/test/fixtures/macos-smoke.net"
+          "$app/Contents/MacOS/NetEmul" --check-project "$fixture"
+          "$app/Contents/MacOS/NetEmul" --check-project-switch "$fixture"
+          "$app/Contents/MacOS/NetEmul" --check-simulation
+
+          ditto -x -k dist/NetEmul-macOS-arm64-app.zip "$install_dir/ZIP"
+          app="$install_dir/ZIP/NetEmul.app"
+          codesign --verify --deep --strict "$app"
+          if [[ "$NOTARIZED" == true ]]; then
+            xcrun stapler validate "$app"
+          fi
+          "$app/Contents/MacOS/NetEmul" --check-startup

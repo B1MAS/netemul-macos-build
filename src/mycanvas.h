@@ -77,6 +77,7 @@ public:
     void closeFile();
     void turnToMove();
     bool isModified() const { return myModified; }
+    void setModified() { myModified = true; }
     int animateSpeed() const;
     void setAnimateSpeed(int n);
     Device* oneSelectedDevice();
@@ -141,6 +142,9 @@ protected:
     void mouseReleaseEvent(QGraphicsSceneMouseEvent *event); // и отпускания кнопки мыши
     void timerEvent(QTimerEvent*);
 private:
+    int openProjectFile(const QString &fileName, bool binary);
+    int readScene(QIODevice &file);
+    int readSceneXml(QIODevice &file);
     QUndoStack commandStack;    
     Device* deviceWithImpl(DeviceImpl *d);
     bool myOpen;

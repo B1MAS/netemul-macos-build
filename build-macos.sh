@@ -99,7 +99,23 @@ while IFS= read -r -d '' component; do
 done < <(find "$app/Contents" -type f \
     \( -path '*/MacOS/NetEmul' -o -name '*.dylib' -o -path '*.framework/Versions/*/Qt*' \) -print0)
 
-codesign --force --deep --sign "${NETEMUL_SIGN_IDENTITY:--}" "$app"
+sign_identity="${NETEMUL_SIGN_IDENTITY:--}"
+notary_profile="${NETEMUL_NOTARY_PROFILE:-}"
+signing_keychain=()
+if [[ -n "${NETEMUL_SIGN_KEYCHAIN:-}" ]]; then
+    signing_keychain=(--keychain "$NETEMUL_SIGN_KEYCHAIN")
+fi
+if [[ "$sign_identity" == - ]]; then
+    codesign --force --deep --sign - "$app"
+else
+    # Sign nested code before the outer bundle so Gatekeeper can verify each component.
+    while IFS= read -r -d '' component; do
+        codesign --force --timestamp --options runtime ${signing_keychain[@]+"${signing_keychain[@]}"} \
+            --sign "$sign_identity" "$component"
+    done < <(find "$app/Contents" -depth \( -type f -name '*.dylib' -o -type d -name '*.framework' \) -print0)
+    codesign --force --timestamp --options runtime ${signing_keychain[@]+"${signing_keychain[@]}"} \
+        --sign "$sign_identity" "$app"
+fi
 codesign --verify --deep --strict --verbose=2 "$app"
 
 binary="$app/Contents/MacOS/NetEmul"
@@ -113,12 +129,32 @@ for project in "$@"; do
     "$binary" --check-project "$project"
 done
 
+if [[ -n "$notary_profile" ]]; then
+    ditto -c -k --sequesterRsrc --keepParent "$app" "$scratch/notary-app.zip"
+    xcrun notarytool submit "$scratch/notary-app.zip" --wait --keychain-profile "$notary_profile" \
+        ${signing_keychain[@]+"${signing_keychain[@]}"}
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+fi
+
 mkdir "$scratch/image"
 ditto "$app" "$scratch/image/NetEmul.app"
 ln -s /Applications "$scratch/image/Applications"
 dmg="NetEmul-macOS-$arch.dmg"
+zip="NetEmul-macOS-$arch-app.zip"
 hdiutil create -quiet -volname NetEmul -srcfolder "$scratch/image" \
     -format UDZO "$scratch/$dmg"
+if [[ -n "$notary_profile" ]]; then
+    codesign --force --timestamp ${signing_keychain[@]+"${signing_keychain[@]}"} \
+        --sign "$sign_identity" "$scratch/$dmg"
+    xcrun notarytool submit "$scratch/$dmg" --wait --keychain-profile "$notary_profile" \
+        ${signing_keychain[@]+"${signing_keychain[@]}"}
+    xcrun stapler staple "$scratch/$dmg"
+    xcrun stapler validate "$scratch/$dmg"
+fi
 hdiutil verify "$scratch/$dmg"
-mv -f "$scratch/$dmg" "$output_dir/$dmg"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$scratch/$zip"
+(cd "$scratch" && shasum -a 256 "$dmg" "$zip" > SHA256SUMS.txt)
+mv -f "$scratch/$dmg" "$scratch/$zip" "$scratch/SHA256SUMS.txt" "$output_dir/"
 printf '\nОбраз для установки: %s\n' "$output_dir/$dmg"
+printf 'Архив с приложением: %s\n' "$output_dir/$zip"

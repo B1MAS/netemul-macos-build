@@ -98,8 +98,8 @@ void MoveState::mouseRelease(QGraphicsSceneMouseEvent *event)
                 if ( i->type() != Cable::Type )
                     rec.insert(i, i->scenePos() );
              }
-            MoveCommand *c = new MoveCommand(scene,old, rec);
-            scene->commandStack.push(c);
+            if (old != rec)
+                scene->commandStack.push(new MoveCommand(scene, old, rec));
             coordMap.clear();
             return;
         }

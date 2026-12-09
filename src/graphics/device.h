@@ -63,15 +63,15 @@ public:
     bool isSmart() const { return impl->isSmart(); }
     bool isConnect() const { return impl->isConnect(); }
     bool isManagedVirtualNetwork() const { return impl->isManagedVirtualNetwork(); }
-    void dialog() { impl->dialog(); }
-    void tableDialog() const { impl->tableDialog(); }
-    void adapterDialog() const { impl->adapterDialog(); }
-    void programmsDialog() const { impl->programsDialog(); }
+    void dialog() { editDevice(&DeviceImpl::dialog); }
+    void tableDialog() const { editDevice(&DeviceImpl::tableDialog); }
+    void adapterDialog() const { editDevice(&DeviceImpl::adapterDialog); }
+    void programmsDialog() const { editDevice(&DeviceImpl::programsDialog); }
     void arpDialog() const { impl->arpDialog(); }
     void showLogDialog(logDialog *log) const { impl->showLogDialog(log); }
     void showDesignerDialog() const { impl->showDesignerDialog(); }
-    void showDeviceNoteDialog() { impl->showDeviceNoteDialog(); setToolTip( impl->note() ); }
-    void showVirtualNetworkDialog() const {  impl->showVirtualNetworkDialog(); }
+    void showDeviceNoteDialog() { editDevice(&DeviceImpl::showDeviceNoteDialog); setToolTip(impl->note()); }
+    void showVirtualNetworkDialog() const { editDevice(&DeviceImpl::showVirtualNetworkDialog); }
     bool isCanSend() const { return impl->isCanSend() && isConnect() ; }
     bool isShared() const { return impl->isShared(); }
     bool isConnectSocket(const QString &str) const { return impl->isConnectSocket(str); }
@@ -94,6 +94,7 @@ public:
 
     void onImplChange();
 private:
+    void editDevice(void (DeviceImpl::*showDialog)()) const;
     void createImpl(int n);
     void createImplHelper();
     DeviceImpl *impl;

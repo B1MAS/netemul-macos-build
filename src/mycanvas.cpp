@@ -27,6 +27,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QDataStream>
 #include <QTextCursor>
+#include <QTextDocument>
 #include <QApplication>
 #include <QtXml/QXmlSimpleReader>
 
@@ -66,6 +67,7 @@ MyCanvas::MyCanvas(QMenu *context, QObject *parent) : QGraphicsScene(parent)
 */ 
 MyCanvas::~MyCanvas()
 {
+    delete myState;
     clear();
     myDevices.clear();
     myConnections.clear();
@@ -110,7 +112,6 @@ Cable* MyCanvas::createConnection(Device *s , Device *e , QString sp,QString ep)
         qDebug("Panika Panika!");
         return 0; // Если хотя бы одного устройства нет, то выходим.
     }
-    Cable *cable = new Cable(); // Создаем между ними кабель
     DevicePort *p1 = s->findPortByName(sp);
     DevicePort *p2 = e->findPortByName(ep);
     if ( !p1 || !p2 ) {
@@ -118,6 +119,7 @@ Cable* MyCanvas::createConnection(Device *s , Device *e , QString sp,QString ep)
 //               qPrintable(ep),p1,p2);
         return 0; // Если хотя бы одного устройства нет, то выходим.
     }
+    Cable *cable = new Cable(); // Создаем между ними кабель
     cable->setStartPort( p1 );
     cable->setEndPort( p2 );
     cable->setStartItem(s);
@@ -209,10 +211,54 @@ void MyCanvas::hideState()
 */
 int MyCanvas::openScene(const QString &fileName)
 {
+    return openProjectFile(fileName, true);
+}
+
+int MyCanvas::openSceneXml(const QString &fileName)
+{
+    return openProjectFile(fileName, false);
+}
+
+int MyCanvas::openProjectFile(const QString &fileName, bool binary)
+{
     QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
+    if (!file.open(QIODevice::ReadOnly))
         return READING_FAIL;
+
+    // Keep the current project intact until the incoming project has been read.
+    MyCanvas loaded(myItemMenu);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const int result = binary ? loaded.readScene(file) : loaded.readSceneXml(file);
+    QApplication::restoreOverrideCursor();
+    if (result != OPEN_OK)
+        return result;
+
+    closeFile();
+    newFile();
+    loaded.commandStack.clear();
+    for (QGraphicsItem *item : loaded.items(Qt::AscendingOrder)) {
+        if (item->parentItem())
+            continue;
+        QGraphicsObject *object = item->toGraphicsObject();
+        if (object && object->QObject::parent() == &loaded)
+            object->QObject::setParent(this);
+        addItem(item);
     }
+    for (TextItem *text : loaded.myTextItems) {
+        disconnect(text, nullptr, &loaded, nullptr);
+        connect(text, &TextItem::lostFocus, this, &MyCanvas::editorLostFocus);
+        connect(text->document(), &QTextDocument::contentsChanged, this, &MyCanvas::setModified);
+    }
+    myDevices.swap(loaded.myDevices);
+    myConnections.swap(loaded.myConnections);
+    myTextItems.swap(loaded.myTextItems);
+    qDebug() << tr("Scene opened from %1").arg(fileName);
+    emit fileOpened();
+    return OPEN_OK;
+}
+
+int MyCanvas::readScene(QIODevice &file)
+{
     QDataStream s(&file);
     s.setVersion(QDataStream::Qt_4_3);
     QPointF p;
@@ -223,10 +269,6 @@ int MyCanvas::openScene(const QString &fileName)
     if (str != QCoreApplication::applicationVersion())
         return OUTDATED_VERSION;
 
-    closeFile();
-    newFile();
-    stop();
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     int count = 0;
     s >> count;
     if (count < 0)
@@ -258,53 +300,18 @@ int MyCanvas::openScene(const QString &fileName)
         if (s.status() == QDataStream::Ok)
             createTextItem(p, str);
     }
-    QApplication::restoreOverrideCursor();
-    if (s.status() != QDataStream::Ok) {
-        closeFile();
-        emit fileClosed();
-        return STREAM_ERROR;
-    }
-
-    commandStack.clear();
-    myModified = false;
-    qDebug() << tr("Scene opened from %1").arg(fileName);
-    emit fileOpened();
-    play();
-    return OPEN_OK;
+    return s.status() == QDataStream::Ok ? OPEN_OK : STREAM_ERROR;
 }
 //-----------------------------------------------------------------------
 
-int MyCanvas::openSceneXml(const QString &fileName)
+int MyCanvas::readSceneXml(QIODevice &file)
 {
-    QFile file(fileName);
-    if (!file.open(QIODevice::ReadOnly)) {
-        //qDebug() << tr("Opening file for reading is impossible");
-        return READING_FAIL;
-    }
-    closeFile();
-    newFile();
-    stop();
-    int code = OPEN_OK;
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-
     SceneXmlReader handler(this);
     QXmlSimpleReader reader;
     reader.setContentHandler(&handler);
+    reader.setErrorHandler(&handler);
     QXmlInputSource source(&file);
-
-    if ( reader.parse(&source) ) {
-        emit fileOpened();
-        play();
-        qDebug() << tr("Scene opened from %1").arg(fileName) ;
-    } else {
-        code = STREAM_ERROR;
-        closeFile();
-        emit fileClosed();
-    }
-    file.close();    
-    QApplication::restoreOverrideCursor();
-    myModified = false;
-    return code;
+    return reader.parse(&source) ? OPEN_OK : STREAM_ERROR;
 }
 
 /*!
@@ -455,6 +462,7 @@ void MyCanvas::editorLostFocus(TextItem *t)
      t->setTextCursor(cursor);
      t->adjustSize();
      if ( t->toPlainText().isEmpty()) {
+         setModified();
          removeItem(t);
          myTextItems.removeOne(t);
          t->deleteLater();
@@ -469,10 +477,7 @@ TextItem* MyCanvas::createTextItem(QPointF p , const QString &str /*=tr("Ком�
 {
     TextItem *t = new TextItem(p);
     t->setPlainText(str);
-    t->adjustSize();
-    connect(t,SIGNAL(lostFocus(TextItem*)),SLOT(editorLostFocus(TextItem*)));
-    addItem(t);
-    myTextItems << t;
+    addTextItem(t);
     return t;
 }
 //--------------------------------------------------------------------
@@ -519,6 +524,7 @@ void MyCanvas::addTextItem(TextItem *item)
 {
     item->adjustSize();
     connect(item,SIGNAL(lostFocus(TextItem*)),SLOT(editorLostFocus(TextItem*)));
+    connect(item->document(), &QTextDocument::contentsChanged, this, &MyCanvas::setModified);
     addItem(item);
     myTextItems << item;
 }
