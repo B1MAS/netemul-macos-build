@@ -92,7 +92,10 @@ codesign --verify --deep --strict --verbose=2 "$app"
 
 binary="$app/Contents/MacOS/NetEmul"
 unset DYLD_LIBRARY_PATH DYLD_FRAMEWORK_PATH QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
-"$binary" --version
+if ! QT_DEBUG_PLUGINS=1 "$binary" --version; then
+    otool -L "$binary" "$app/Contents/PlugIns/platforms/libqcocoa.dylib" >&2
+    exit 1
+fi
 "$binary" --check-startup
 for project in "$@"; do
     "$binary" --check-project "$project"
